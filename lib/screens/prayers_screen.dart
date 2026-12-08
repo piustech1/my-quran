@@ -2,9 +2,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../services/location_weather_service.dart';
 import '../services/prayer_time_service.dart';
 import '../services/adhan_player_service.dart';
 import '../services/prayer_notification_service.dart';
+import '../widgets/admob_banner_widget.dart';
 import '../widgets/floating_nav_dock.dart';
 import '../widgets/qibla_card.dart';
 import 'main_navigation_shell.dart';
@@ -43,11 +45,13 @@ class PrayersScreen extends StatefulWidget {
 
 class _PrayersScreenState extends State<PrayersScreen> {
   final PrayerTimeService _prayerService = PrayerTimeService();
+  final LocationWeatherService _locationService = LocationWeatherService();
   final AdhanPlayerService _adhanService = AdhanPlayerService();
   final PrayerNotificationService _notificationService = PrayerNotificationService();
 
   PrayerSchedule? _schedule;
   UpcomingPrayer? _upcomingPrayer;
+  UserLocation? _userLocation;
   Timer? _ticker;
   DateTime _now = DateTime.now();
 
@@ -94,7 +98,22 @@ class _PrayersScreenState extends State<PrayersScreen> {
   }
 
   Future<void> _loadSchedule() async {
-    final sched = await _prayerService.fetchPrayerTimes();
+    UserLocation? loc;
+    try {
+      loc = await _locationService.detectLocation();
+      if (mounted) {
+        setState(() => _userLocation = loc);
+      }
+    } catch (_) {}
+
+    final sched = loc != null
+        ? await _prayerService.fetchPrayerTimes(
+            lat: loc.lat,
+            lon: loc.lon,
+            city: loc.city,
+            country: loc.country,
+          )
+        : await _prayerService.fetchPrayerTimes();
     if (mounted) {
       setState(() {
         _schedule = sched;
@@ -313,14 +332,14 @@ class _PrayersScreenState extends State<PrayersScreen> {
       backgroundColor: isDark ? const Color(0xFF0A1F14) : const Color(0xFFF7F5F0),
       body: Stack(
         children: [
-          // Main Content View (Fitted to viewport, non-scrolling on standard devices)
+          // Main Content View (Clean clamping scroll so banner and Qibla remain reachable on compact viewports)
           SafeArea(
             top: false,
             bottom: false,
             child: SingleChildScrollView(
-              physics: const NeverScrollableScrollPhysics(),
+              physics: const ClampingScrollPhysics(),
               padding: EdgeInsets.only(
-                bottom: widget.isEmbeddedInShell ? 86 : 24,
+                bottom: widget.isEmbeddedInShell ? 104 : 24,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -392,6 +411,12 @@ class _PrayersScreenState extends State<PrayersScreen> {
 
                         // Dedicated Qibla Direction Card below Isha
                         QiblaCard(isDark: isDark),
+
+                        // AdMob Adaptive Banner directly below QiblaCard
+                        const AdMobBannerWidget(
+                          placementTag: 'prayers_qibla_below',
+                          margin: EdgeInsets.only(top: 12),
+                        ),
                       ],
                     ),
                   ),
@@ -525,30 +550,42 @@ class _PrayersScreenState extends State<PrayersScreen> {
                       ),
                     ),
 
-                    // Location Pill [ 📍 Kampala, Uganda ] (NO BORDER / OUTLINE)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.18),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.location_on_outlined,
-                            color: Color(0xFFC7DEC9),
-                            size: 13,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            'Kampala, Uganda',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.white,
+                    // Live Detected Location Pill (NO BORDER / OUTLINE)
+                    GestureDetector(
+                      onTap: _loadSchedule,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.18),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.location_on_outlined,
+                              color: Color(0xFFC7DEC9),
+                              size: 13,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 5),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 190),
+                              child: Text(
+                                _userLocation != null
+                                    ? '${_userLocation!.city}, ${_userLocation!.country}'
+                                    : 'Detecting location...',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],

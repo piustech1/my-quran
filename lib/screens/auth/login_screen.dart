@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -20,6 +21,7 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final StorageService _storageService = StorageService();
+  final FirebaseSyncService _firebase = FirebaseSyncService();
 
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
@@ -61,6 +63,35 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  void _showMessage(String message, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          message,
+          style: GoogleFonts.manrope(color: Colors.white),
+        ),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: isError ? NoorColors.destructive : NoorColors.forest,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+      ),
+    );
+  }
+
+  void _navigateToMain() {
+    Navigator.of(context).pushAndRemoveUntil(
+      PageRouteBuilder(
+        pageBuilder: (_, __, ___) => const MainNavigationShell(),
+        transitionsBuilder: (_, animation, __, child) =>
+            FadeTransition(opacity: animation, child: child),
+        transitionDuration: const Duration(milliseconds: 500),
+      ),
+      (route) => false,
+    );
+  }
+
   Future<void> _handleSignIn() async {
     HapticFeedback.lightImpact();
     final email = _emailController.text.trim();
@@ -76,136 +107,178 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     setState(() => _isLoading = true);
-    await Future.delayed(const Duration(milliseconds: 600));
 
-    // Sign in via Firebase if connected
     try {
-      await FirebaseSyncService().signInWithEmail(email, password);
+      final cred = await _firebase.signInWithEmail(email, password);
+      final user = cred.user;
+      await _storageService.saveUserSession(
+        uid: user?.uid,
+        name: user?.displayName?.isNotEmpty == true
+            ? user!.displayName!
+            : email.split('@').first,
+        email: user?.email ?? email,
+        photoUrl: user?.photoURL,
+        emailVerified: user?.emailVerified ?? false,
+      );
+
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _navigateToMain();
     } catch (e) {
-      debugPrint('[LoginScreen] Firebase sign-in note: $e');
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showMessage(FirebaseSyncService.mapAuthErrorMessage(e), isError: true);
     }
+  }
 
-    // Persist login session locally and sync data
-    await _storageService.saveUserSession(
-      name: email.split('@').first,
-      email: email,
-    );
+  Future<void> _handleGoogleSignIn() async {
+    HapticFeedback.lightImpact();
+    setState(() => _isLoading = true);
+    try {
+      final prefs = await _storageService.getUserPreferences();
+      final cred = await _firebase.signInWithGoogle(initialPreferences: prefs);
+      final user = cred.user;
+      await _storageService.saveUserSession(
+        uid: user?.uid,
+        name: user?.displayName?.isNotEmpty == true
+            ? user!.displayName!
+            : (user?.email?.split('@').first ?? 'Reader'),
+        email: user?.email ?? '',
+        photoUrl: user?.photoURL,
+        emailVerified: user?.emailVerified ?? false,
+      );
 
-    if (!mounted) return;
-    setState(() => _isLoading = false);
-
-    Navigator.of(context).pushAndRemoveUntil(
-      PageRouteBuilder(
-        pageBuilder: (_, __, ___) => const MainNavigationShell(),
-        transitionsBuilder: (_, animation, __, child) =>
-            FadeTransition(opacity: animation, child: child),
-        transitionDuration: const Duration(milliseconds: 500),
-      ),
-      (route) => false,
-    );
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _navigateToMain();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showMessage(FirebaseSyncService.mapAuthErrorMessage(e), isError: true);
+    }
   }
 
   void _showForgotPasswordDialog() {
     final controller = TextEditingController(text: _emailController.text);
+    bool isSending = false;
     showDialog(
       context: context,
       builder: (ctx) {
-        return AlertDialog(
-          backgroundColor: NoorColors.cream,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          title: Text(
-            'Reset Password',
-            style: GoogleFonts.cormorantGaramond(
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-              color: NoorColors.ink,
-            ),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Enter your account email to receive a password reset link.',
-                style: GoogleFonts.manrope(
-                  fontSize: 13.5,
-                  color: NoorColors.ink.withOpacity(0.7),
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              backgroundColor: NoorColors.cream,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+              title: Text(
+                'Reset Password',
+                style: GoogleFonts.cormorantGaramond(
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
+                  color: NoorColors.ink,
                 ),
               ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: controller,
-                keyboardType: TextInputType.emailAddress,
-                decoration: InputDecoration(
-                  filled: true,
-                  fillColor: NoorColors.inputBg,
-                  hintText: 'you@example.com',
-                  hintStyle: GoogleFonts.manrope(
-                    fontSize: 14,
-                    color: NoorColors.ink.withOpacity(0.3),
-                  ),
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                  border: const OutlineInputBorder(
-                    borderRadius: NoorRadii.field,
-                    borderSide: BorderSide(color: NoorColors.line),
-                  ),
-                  enabledBorder: const OutlineInputBorder(
-                    borderRadius: NoorRadii.field,
-                    borderSide: BorderSide(color: NoorColors.line),
-                  ),
-                  focusedBorder: const OutlineInputBorder(
-                    borderRadius: NoorRadii.field,
-                    borderSide:
-                        BorderSide(color: NoorColors.forest, width: 1.5),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(
-                'Cancel',
-                style: GoogleFonts.manrope(
-                  fontWeight: FontWeight.w600,
-                  color: NoorColors.ink.withOpacity(0.6),
-                ),
-              ),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: NoorColors.forest,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      'Password reset link sent to ${controller.text}',
-                      style: GoogleFonts.manrope(),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Enter your account email to receive a password reset link.',
+                    style: GoogleFonts.manrope(
+                      fontSize: 13.5,
+                      color: NoorColors.ink.withOpacity(0.7),
                     ),
-                    behavior: SnackBarBehavior.floating,
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: controller,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: InputDecoration(
+                      filled: true,
+                      fillColor: NoorColors.inputBg,
+                      hintText: 'you@example.com',
+                      hintStyle: GoogleFonts.manrope(
+                        fontSize: 14,
+                        color: NoorColors.ink.withOpacity(0.3),
+                      ),
+                      contentPadding:
+                          const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      border: const OutlineInputBorder(
+                        borderRadius: NoorRadii.field,
+                        borderSide: BorderSide(color: NoorColors.line),
+                      ),
+                      enabledBorder: const OutlineInputBorder(
+                        borderRadius: NoorRadii.field,
+                        borderSide: BorderSide(color: NoorColors.line),
+                      ),
+                      focusedBorder: const OutlineInputBorder(
+                        borderRadius: NoorRadii.field,
+                        borderSide:
+                            BorderSide(color: NoorColors.forest, width: 1.5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isSending ? null : () => Navigator.of(ctx).pop(),
+                  child: Text(
+                    'Cancel',
+                    style: GoogleFonts.manrope(
+                      fontWeight: FontWeight.w600,
+                      color: NoorColors.ink.withOpacity(0.6),
+                    ),
+                  ),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
                     backgroundColor: NoorColors.forest,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                );
-              },
-              child: Text(
-                'Send Link',
-                style: GoogleFonts.manrope(
-                  fontWeight: FontWeight.bold,
-                  color: NoorColors.cream,
+                  onPressed: isSending
+                      ? null
+                      : () async {
+                          final targetEmail = controller.text.trim();
+                          if (!_isValidEmail(targetEmail)) {
+                            _showMessage('Please enter a valid email address.',
+                                isError: true);
+                            return;
+                          }
+                          setDialogState(() => isSending = true);
+                          try {
+                            await _firebase.sendPasswordReset(targetEmail);
+                            if (ctx.mounted) Navigator.of(ctx).pop();
+                            _showMessage(
+                                'Password reset link sent to $targetEmail');
+                          } catch (e) {
+                            setDialogState(() => isSending = false);
+                            _showMessage(
+                                FirebaseSyncService.mapAuthErrorMessage(e),
+                                isError: true);
+                          }
+                        },
+                  child: isSending
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: NoorColors.cream,
+                          ),
+                        )
+                      : Text(
+                          'Send Link',
+                          style: GoogleFonts.manrope(
+                            fontWeight: FontWeight.bold,
+                            color: NoorColors.cream,
+                          ),
+                        ),
                 ),
-              ),
-            ),
-          ],
+              ],
+            );
+          },
         );
       },
     );
@@ -468,28 +541,32 @@ class _LoginScreenState extends State<LoginScreen> {
 
                       const SizedBox(height: 18),
 
-                      // Social Buttons: Google & Apple
+                      // Social Buttons: Google (and Apple on iOS/macOS only)
                       Row(
                         children: [
-                          // Google
                           Expanded(
                             child: _buildSocialButton(
-                              label: 'Google',
+                              label: 'Continue with Google',
                               svgAsset: 'assets/svg/icon_google.svg',
-                              onTap: _handleSignIn,
+                              onTap: _isLoading ? () {} : _handleGoogleSignIn,
                             ),
                           ),
-
-                          const SizedBox(width: 14),
-
-                          // Apple
-                          Expanded(
-                            child: _buildSocialButton(
-                              label: 'Apple',
-                              svgAsset: 'assets/svg/icon_apple.svg',
-                              onTap: _handleSignIn,
+                          if (!kIsWeb &&
+                              (defaultTargetPlatform == TargetPlatform.iOS ||
+                                  defaultTargetPlatform ==
+                                      TargetPlatform.macOS)) ...[
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: _buildSocialButton(
+                                label: 'Apple',
+                                svgAsset: 'assets/svg/icon_apple.svg',
+                                onTap: () => _showMessage(
+                                  'Apple Sign-In is available on Apple devices.',
+                                  isError: true,
+                                ),
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
 

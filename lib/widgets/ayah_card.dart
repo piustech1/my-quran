@@ -9,6 +9,7 @@ class AyahCard extends StatelessWidget {
   final Ayah ayah;
   final double arabicFontSize;
   final bool showTranslation;
+  final bool showTransliteration;
   final VoidCallback? onBookmarkToggle;
   final bool isBookmarked;
   final bool isPlaying;
@@ -19,6 +20,7 @@ class AyahCard extends StatelessWidget {
     required this.ayah,
     this.arabicFontSize = 24.0,
     this.showTranslation = true,
+    this.showTransliteration = true,
     this.onBookmarkToggle,
     this.isBookmarked = false,
     this.isPlaying = false,
@@ -38,13 +40,16 @@ class AyahCard extends StatelessWidget {
     final textSecondary =
         isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
 
+    final hasTransliteration =
+        showTransliteration && (ayah.transliteration ?? '').trim().isNotEmpty;
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Container(
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(22),
-          border: null, // NO outline / borders as explicitly requested
+          border: null,
           boxShadow: [
             BoxShadow(
               color: isPlaying
@@ -152,14 +157,12 @@ class AyahCard extends StatelessWidget {
                     // Top Ayah action bar
                     Row(
                       children: [
-                        // Borderless Ayah Badge
                         Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 4),
                           decoration: BoxDecoration(
                             color: AppColors.quranGold.withOpacity(0.18),
                             borderRadius: BorderRadius.circular(12),
-                            border: null, // No outline
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -184,7 +187,6 @@ class AyahCard extends StatelessWidget {
                         ),
                         const Spacer(),
 
-                        // Play Audio Button
                         if (onPlay != null)
                           IconButton(
                             icon: Icon(
@@ -196,20 +198,33 @@ class AyahCard extends StatelessWidget {
                                   ? AppColors.quranGold
                                   : AppColors.quranGold.withOpacity(0.85),
                             ),
-                            tooltip:
-                                isPlaying ? 'Pause Audio' : 'Play Ayah Recitation',
+                            tooltip: isPlaying
+                                ? 'Pause Audio'
+                                : 'Play Ayah Recitation',
                             onPressed: onPlay,
                           ),
 
-                        // Copy verse
+                        // Copy verse (with transliteration & translation)
                         IconButton(
                           icon: const Icon(Icons.copy_rounded, size: 18),
                           color: textSecondary,
                           tooltip: 'Copy Ayah',
                           onPressed: () {
-                            final text =
-                                '${ayah.arabicText}\n\n${ayah.translation} [Quran ${ayah.chapter}:${ayah.verse}]';
-                            Clipboard.setData(ClipboardData(text: text));
+                            final buffer = StringBuffer()
+                              ..writeln(ayah.arabicText);
+                            if ((ayah.transliteration ?? '').isNotEmpty) {
+                              buffer
+                                ..writeln()
+                                ..writeln(ayah.transliteration);
+                            }
+                            if (ayah.translation.isNotEmpty) {
+                              buffer
+                                ..writeln()
+                                ..write(
+                                    '${ayah.translation} [Quran ${ayah.chapter}:${ayah.verse}]');
+                            }
+                            Clipboard.setData(
+                                ClipboardData(text: buffer.toString()));
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
                                 content: Text('Ayah copied to clipboard'),
@@ -220,7 +235,6 @@ class AyahCard extends StatelessWidget {
                           },
                         ),
 
-                        // Bookmark verse
                         if (onBookmarkToggle != null)
                           IconButton(
                             icon: Icon(
@@ -241,9 +255,26 @@ class AyahCard extends StatelessWidget {
                     // Arabic Text with Real-Time Recitation Word Highlighting
                     _buildArabicText(textPrimary, isDark),
 
+                    // Authentic Latin Transliteration (when enabled)
+                    if (hasTransliteration) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        ayah.transliteration!.trim(),
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 13.5,
+                          fontStyle: FontStyle.italic,
+                          fontWeight: FontWeight.w500,
+                          color: isDark
+                              ? AppColors.quranGoldLight.withOpacity(0.85)
+                              : const Color(0xFF1F5A3A).withOpacity(0.88),
+                          height: 1.5,
+                        ),
+                      ),
+                    ],
+
                     // Translation (if enabled)
                     if (showTranslation && ayah.translation.isNotEmpty) ...[
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 12),
                       Container(
                         height: 0.8,
                         color: isDark
@@ -307,7 +338,6 @@ class AyahCard extends StatelessWidget {
               Paint? background;
 
               if (isCurrentlySpeaking) {
-                // Active word being recited: Radiant gold with soft glow
                 wordColor = const Color(0xFFFFD700);
                 weight = FontWeight.bold;
                 shadows = const [
@@ -321,7 +351,6 @@ class AyahCard extends StatelessWidget {
                   ..color = const Color(0x30EAB34D)
                   ..style = PaintingStyle.fill;
               } else if (isSpoken) {
-                // Spoken word: Warm gold
                 wordColor = isDark
                     ? const Color(0xFFE5C158)
                     : const Color(0xFFB8860B);
@@ -329,7 +358,6 @@ class AyahCard extends StatelessWidget {
                 shadows = null;
                 background = null;
               } else {
-                // Upcoming word: Standard color
                 wordColor = textPrimary;
                 weight = FontWeight.w600;
                 shadows = null;

@@ -31,7 +31,6 @@ class _QuranLibraryScreenState extends State<QuranLibraryScreen> {
   final QuranAudioService _audioService = QuranAudioService();
 
   int _selectedTabIndex = 0; // 0: Surah, 1: Para, 2: Page, 3: Hizb
-  Map<String, dynamic>? _lastRead;
   final TextEditingController _searchController = TextEditingController();
   bool _isSearching = false;
   String _searchQuery = '';
@@ -48,12 +47,7 @@ class _QuranLibraryScreenState extends State<QuranLibraryScreen> {
   }
 
   Future<void> _loadLastRead() async {
-    final lastRead = await _storage.getLastRead();
-    if (mounted) {
-      setState(() {
-        _lastRead = lastRead;
-      });
-    }
+    await _storage.refreshNotifiers();
   }
 
   void _onSearch(String query) {
@@ -97,12 +91,19 @@ class _QuranLibraryScreenState extends State<QuranLibraryScreen> {
     });
   }
 
-  void _openReader(SurahMeta surah, {int? initialAyah}) {
+  void _openReader(
+    SurahMeta surah, {
+    int? initialAyah,
+    String? initialReaderMode,
+  }) {
     Navigator.of(context)
         .push(
           MaterialPageRoute(
-            builder: (_) =>
-                ReaderScreen(surah: surah, initialAyah: initialAyah),
+            builder: (_) => ReaderScreen(
+              surah: surah,
+              initialAyah: initialAyah,
+              initialReaderMode: initialReaderMode,
+            ),
           ),
         )
         .then((_) => _loadLastRead());
@@ -411,17 +412,23 @@ class _QuranLibraryScreenState extends State<QuranLibraryScreen> {
         return ValueListenableBuilder<int?>(
           valueListenable: _audioService.currentPlayingSurah,
           builder: (context, playingSurahNum, _) {
-            // Determine active surah meta
-            final lastReadSurahNum = _lastRead?['surah'] as int? ?? 1;
-            final lastReadAyah = _lastRead?['ayah'] as int? ?? 1;
-            final isAudioActive = playingSurahNum != null;
+            return ValueListenableBuilder<Map<String, dynamic>?>(
+              valueListenable: _storage.lastReadNotifier,
+              builder: (context, lastRead, _) {
+                // Determine active surah meta
+                final lastReadSurahNum =
+                    (lastRead?['surah'] as num?)?.toInt() ?? 1;
+                final lastReadAyah =
+                    (lastRead?['ayah'] as num?)?.toInt() ?? 1;
+                final lastReaderMode = lastRead?['readerMode'] as String?;
+                final isAudioActive = playingSurahNum != null;
 
-            final activeSurahNum =
-                isAudioActive ? playingSurahNum : lastReadSurahNum;
-            final surahMeta = kAllSurahs.firstWhere(
-              (s) => s.number == activeSurahNum,
-              orElse: () => kAllSurahs.first,
-            );
+                final activeSurahNum =
+                    isAudioActive ? playingSurahNum : lastReadSurahNum;
+                final surahMeta = kAllSurahs.firstWhere(
+                  (s) => s.number == activeSurahNum,
+                  orElse: () => kAllSurahs.first,
+                );
 
             return Container(
               decoration: BoxDecoration(
@@ -584,12 +591,16 @@ class _QuranLibraryScreenState extends State<QuranLibraryScreen> {
 
                                   // Continue Reading Button
                                   GestureDetector(
-                                    onTap: () => _openReader(surahMeta,
-                                        initialAyah: isAudioActive
-                                            ? _audioService
-                                                    .currentPlayingAyah.value ??
-                                                1
-                                            : lastReadAyah),
+                                    onTap: () => _openReader(
+                                      surahMeta,
+                                      initialAyah: isAudioActive
+                                          ? _audioService.currentPlayingAyah
+                                                  .value ??
+                                              1
+                                          : lastReadAyah,
+                                      initialReaderMode:
+                                          isAudioActive ? null : lastReaderMode,
+                                    ),
                                     child: Container(
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: 14, vertical: 7),
@@ -647,6 +658,8 @@ class _QuranLibraryScreenState extends State<QuranLibraryScreen> {
                   ),
                 ),
               ),
+            );
+              },
             );
           },
         );

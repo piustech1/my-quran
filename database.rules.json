@@ -1,0 +1,69 @@
+{
+  "rules": {
+    ".read": "auth != null && auth.token.admin === true",
+    ".write": "auth != null && auth.token.admin === true",
+    "app_config": {
+      ".read": true,
+      ".write": "auth != null && auth.token.admin === true"
+    },
+    "public_content": {
+      ".read": true,
+      ".write": "auth != null && auth.token.admin === true"
+    },
+    "users": {
+      ".indexOn": ["created_at", "updated_at"],
+      "$uid": {
+        ".read": "auth != null && (auth.uid === $uid || auth.token.admin === true)",
+        ".write": "auth != null && (auth.uid === $uid || auth.token.admin === true)",
+        "profile": {
+          "role": {
+            ".validate": "newData.val() === 'user' || (auth.token.admin === true)"
+          },
+          "status": {
+            ".validate": "newData.val() === 'active' || (auth.token.admin === true)"
+          },
+          "uid": {
+            ".validate": "newData.val() === $uid"
+          }
+        },
+        "reading_progress": {
+          ".validate": "newData.hasChildren(['surahNumber', 'surahName', 'ayahNumber', 'updatedAt'])",
+          "surahNumber": {
+            ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 114"
+          },
+          "ayahNumber": {
+            ".validate": "newData.isNumber() && newData.val() >= 1"
+          }
+        },
+        "bookmarks": {
+          ".indexOn": ["updatedAt"]
+        },
+        "reading_history": {
+          ".indexOn": ["timestamp", "surahNumber"],
+          "$entryId": {
+            ".validate": "newData.hasChildren(['surahNumber', 'ayahNumber', 'timestamp'])"
+          }
+        },
+        "preferences": {
+          ".indexOn": ["updatedAt"]
+        },
+        "prayer_preferences": {
+          ".indexOn": ["updatedAt"]
+        },
+        "contributions": {
+          ".indexOn": ["createdAt", "status"],
+          "$txRef": {
+            ".write": "auth != null && auth.token.admin === true"
+          }
+        }
+      }
+    },
+    "zakat_contributions": {
+      ".indexOn": ["uid", "status", "createdAt", "verifiedAt"],
+      "$txRef": {
+        ".read": "auth != null && (data.child('uid').val() === auth.uid || auth.token.admin === true)",
+        ".write": "auth != null && auth.token.admin === true"
+      }
+    }
+  }
+}

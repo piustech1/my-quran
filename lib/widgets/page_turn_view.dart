@@ -19,6 +19,7 @@ class PageTurnView extends StatefulWidget {
   final int numberOfAyahs;
   final double arabicFontSize;
   final TranslationMode translationMode;
+  final bool showTransliteration;
   final VoidCallback? onToggleTranslation;
   final int? initialAyah;
 
@@ -31,6 +32,7 @@ class PageTurnView extends StatefulWidget {
     required this.numberOfAyahs,
     this.arabicFontSize = 23.0,
     this.translationMode = TranslationMode.arabicOnly,
+    this.showTransliteration = true,
     this.onToggleTranslation,
     this.initialAyah,
   });
@@ -45,23 +47,17 @@ class _PageTurnViewState extends State<PageTurnView> {
   final StorageService _storage = StorageService();
   double _currentPage = 0.0;
   late List<List<Ayah>> _pages;
+  int _lastReportedPage = -1;
+  bool _hasUserInteracted = false;
 
   @override
   void initState() {
     super.initState();
     _chunkAyahsIntoPages();
 
-    int startPage = 0;
-    if (widget.initialAyah != null && widget.initialAyah! > 1) {
-      for (int p = 0; p < _pages.length; p++) {
-        if (_pages[p].any((a) => a.verse == widget.initialAyah)) {
-          startPage = p;
-          break;
-        }
-      }
-    }
-
+    final startPage = _findPageForAyah(widget.initialAyah);
     _currentPage = startPage.toDouble();
+    _lastReportedPage = startPage;
     _pageController = PageController(initialPage: startPage);
     _pageController.addListener(_handleScroll);
 
@@ -69,23 +65,38 @@ class _PageTurnViewState extends State<PageTurnView> {
     _audioService.currentPlayingAyah.addListener(_handleAudioVerseChange);
   }
 
-  void _handleScroll() {
-    if (mounted) {
-      final page = _pageController.page ?? 0.0;
-      setState(() {
-        _currentPage = page;
-      });
-      final pageIndex = page.round();
-      if ((page - pageIndex).abs() < 0.05 &&
-          pageIndex < _pages.length &&
-          _pages[pageIndex].isNotEmpty) {
-        final currentAyah = _pages[pageIndex].first;
-        _storage.saveLastRead(
-          surahNumber: widget.surahNumber,
-          surahName: widget.surahNameEnglish,
-          ayahNumber: currentAyah.verse,
-        );
+  int _findPageForAyah(int? ayahNumber) {
+    if (ayahNumber == null || ayahNumber <= 1) return 0;
+    for (int p = 0; p < _pages.length; p++) {
+      if (_pages[p].any((a) => a.verse == ayahNumber)) {
+        return p;
       }
+    }
+    return 0;
+  }
+
+  void _handleScroll() {
+    if (!mounted) return;
+    final page = _pageController.page ?? 0.0;
+    setState(() {
+      _currentPage = page;
+    });
+    final pageIndex = page.round();
+    if (_hasUserInteracted &&
+        (page - pageIndex).abs() < 0.05 &&
+        pageIndex != _lastReportedPage &&
+        pageIndex >= 0 &&
+        pageIndex < _pages.length &&
+        _pages[pageIndex].isNotEmpty) {
+      _lastReportedPage = pageIndex;
+      final currentAyah = _pages[pageIndex].first;
+      _storage.saveLastRead(
+        surahNumber: widget.surahNumber,
+        surahName: widget.surahNameEnglish,
+        ayahNumber: currentAyah.verse,
+        readerMode: 'pageTurn',
+        recordHistory: true,
+      );
     }
   }
 
@@ -124,7 +135,7 @@ class _PageTurnViewState extends State<PageTurnView> {
       return;
     }
 
-    // For longer chapters, divide by ~5 to 7 verses per page
+    // For longer chapters, divide by ~6 verses per page
     const int perPage = 6;
     for (int i = 0; i < widget.ayahs.length; i += perPage) {
       final end = (i + perPage < widget.ayahs.length)
@@ -137,16 +148,16 @@ class _PageTurnViewState extends State<PageTurnView> {
   @override
   void didUpdateWidget(covariant PageTurnView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.surahNumber != widget.surahNumber ||
-        oldWidget.ayahs != widget.ayahs) {
+    final surahChanged = oldWidget.surahNumber != widget.surahNumber;
+    final ayahsPopulated =
+        oldWidget.ayahs.isEmpty && widget.ayahs.isNotEmpty;
+    if (surahChanged || ayahsPopulated || oldWidget.ayahs.length != widget.ayahs.length) {
       _chunkAyahsIntoPages();
-      _currentPage = 0.0;
+      final targetPage = surahChanged ? 0 : _findPageForAyah(widget.initialAyah);
+      _currentPage = targetPage.toDouble();
+      _lastReportedPage = targetPage;
       if (_pageController.hasClients) {
-        _pageController.animateToPage(
-          0,
-          duration: const Duration(milliseconds: 600),
-          curve: Curves.easeInOutCubic,
-        );
+        _pageController.jumpToPage(targetPage);
       }
     }
   }
@@ -173,27 +184,30 @@ class _PageTurnViewState extends State<PageTurnView> {
           child: ValueListenableBuilder<int?>(
             valueListenable: _audioService.currentPlayingAyah,
             builder: (context, playingAyah, _) {
-              return PageView.builder(
-                controller: _pageController,
-                itemCount: _pages.length,
-                itemBuilder: (context, index) {
-                  final pageOffset = _currentPage - index;
-                  final isLeaving = pageOffset > 0;
-                  final rotationY = isLeaving
-                      ? math.min(pageOffset * -math.pi / 2.3, 0.0)
-                      : math.max(pageOffset * -math.pi / 2.3, 0.0);
+              return Listener(
+                onPointerDown: (_) => _hasUserInteracted = true,
+                child: PageView.builder(
+                  controller: _pageController,
+                  itemCount: _pages.length,
+                  itemBuilder: (context, index) {
+                    final pageOffset = _currentPage - index;
+                    final isLeaving = pageOffset > 0;
+                    final rotationY = isLeaving
+                        ? math.min(pageOffset * -math.pi / 2.3, 0.0)
+                        : math.max(pageOffset * -math.pi / 2.3, 0.0);
 
-                  return Transform(
-                    transform: Matrix4.identity()
-                      ..setEntry(3, 2, 0.0014) // 3D depth perspective
-                      ..rotateY(rotationY),
-                    alignment: isLeaving
-                        ? Alignment.centerRight
-                        : Alignment.centerLeft,
-                    child: _buildMushafManuscriptPage(
-                        index, _pages[index], playingAyah),
-                  );
-                },
+                    return Transform(
+                      transform: Matrix4.identity()
+                        ..setEntry(3, 2, 0.0014) // 3D depth perspective
+                        ..rotateY(rotationY),
+                      alignment: isLeaving
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      child: _buildMushafManuscriptPage(
+                          index, _pages[index], playingAyah),
+                    );
+                  },
+                ),
               );
             },
           ),
@@ -458,8 +472,20 @@ class _PageTurnViewState extends State<PageTurnView> {
       case TranslationMode.englishOnly:
         return _buildFlowingEnglishVerses(pageAyahs, playingAyah);
       case TranslationMode.arabicAndEnglish:
-        return _buildInterlinearVerses(pageAyahs, playingAyah);
+        return _buildInterlinearVerses(
+          pageAyahs,
+          playingAyah,
+          includeTranslation: true,
+        );
       case TranslationMode.arabicOnly:
+        if (widget.showTransliteration &&
+            pageAyahs.any((a) => (a.transliteration ?? '').trim().isNotEmpty)) {
+          return _buildInterlinearVerses(
+            pageAyahs,
+            playingAyah,
+            includeTranslation: false,
+          );
+        }
         return _buildFlowingArabicVerses(pageAyahs, playingAyah);
     }
   }
@@ -558,8 +584,12 @@ class _PageTurnViewState extends State<PageTurnView> {
     );
   }
 
-  /// 3. Arabic + English Interlinear Mode: Verse-by-verse glassmorphic translation
-  Widget _buildInterlinearVerses(List<Ayah> pageAyahs, int? playingAyah) {
+  /// 3. Interlinear Mode: Verse-by-verse Arabic, optional Transliteration & English
+  Widget _buildInterlinearVerses(
+    List<Ayah> pageAyahs,
+    int? playingAyah, {
+    required bool includeTranslation,
+  }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final arabicPrimary =
         isDark ? const Color(0xFFEDE8D0) : const Color(0xFF161C24);
@@ -568,6 +598,10 @@ class _PageTurnViewState extends State<PageTurnView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: pageAyahs.map((ayah) {
         final isPlaying = playingAyah == ayah.verse;
+        final translit = (ayah.transliteration ?? '').trim();
+        final hasTranslit =
+            widget.showTransliteration && translit.isNotEmpty;
+
         return Padding(
           padding: const EdgeInsets.only(bottom: 14),
           child: Column(
@@ -611,32 +645,56 @@ class _PageTurnViewState extends State<PageTurnView> {
                   textDirection: TextDirection.rtl,
                 ),
               ),
-              const SizedBox(height: 5),
-
-              // Glassmorphic borderless English translation container
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? Colors.white.withOpacity(0.06)
-                      : const Color(0xFF143825).withOpacity(0.05),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  '${ayah.verse}. ${ayah.translation}',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    fontWeight: isPlaying ? FontWeight.w700 : FontWeight.w500,
-                    color: isPlaying
-                        ? (isDark
-                            ? const Color(0xFFFFD54F)
-                            : const Color(0xFF8C5300))
-                        : (isDark ? Colors.white70 : const Color(0xFF2D3748)),
-                    height: 1.45,
+              if (hasTranslit) ...[
+                const SizedBox(height: 4),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: AppColors.warmGold.withOpacity(isDark ? 0.12 : 0.08),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    translit,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12.5,
+                      fontStyle: FontStyle.italic,
+                      fontWeight: FontWeight.w500,
+                      color: isDark
+                          ? AppColors.warmGold
+                          : AppColors.accentGoldDark,
+                      height: 1.4,
+                    ),
                   ),
                 ),
-              ),
+              ],
+              if (includeTranslation) ...[
+                const SizedBox(height: 5),
+                // Glassmorphic borderless English translation container
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? Colors.white.withOpacity(0.06)
+                        : const Color(0xFF143825).withOpacity(0.05),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '${ayah.verse}. ${ayah.translation}',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      fontWeight: isPlaying ? FontWeight.w700 : FontWeight.w500,
+                      color: isPlaying
+                          ? (isDark
+                              ? const Color(0xFFFFD54F)
+                              : const Color(0xFF8C5300))
+                          : (isDark ? Colors.white70 : const Color(0xFF2D3748)),
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         );
@@ -706,8 +764,17 @@ class _PageTurnViewState extends State<PageTurnView> {
     );
   }
 
-  /// When an Ayah is tapped, show a bottom modal with its translation and recitation action
+  /// When an Ayah is tapped, show a bottom modal with its transliteration, translation, and recitation action
   void _handleAyahTap(Ayah ayah) {
+    _hasUserInteracted = true;
+    _storage.saveLastRead(
+      surahNumber: widget.surahNumber,
+      surahName: widget.surahNameEnglish,
+      ayahNumber: ayah.verse,
+      readerMode: 'pageTurn',
+      recordHistory: true,
+    );
+
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
     final textPrimary =
@@ -718,8 +785,12 @@ class _PageTurnViewState extends State<PageTurnView> {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
+      isScrollControlled: true,
       builder: (context) {
         return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.72,
+          ),
           padding: const EdgeInsets.all(24),
           decoration: BoxDecoration(
             color: bg,
@@ -732,102 +803,130 @@ class _PageTurnViewState extends State<PageTurnView> {
               width: 1,
             ),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Header
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: AppColors.accentGold.withOpacity(0.18),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      'Ayah ${ayah.verse} • ${widget.surahNameEnglish}',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.accentGoldDark,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Header
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: AppColors.accentGold.withOpacity(0.18),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        'Ayah ${ayah.verse} • ${widget.surahNameEnglish}',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.accentGoldDark,
+                        ),
                       ),
                     ),
+                    IconButton(
+                      icon: Icon(Icons.close_rounded, color: textSecondary),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+
+                // Arabic text
+                Text(
+                  ayah.arabicText,
+                  textDirection: TextDirection.rtl,
+                  textAlign: TextAlign.right,
+                  style: GoogleFonts.amiri(
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                    color: textPrimary,
+                    height: 1.8,
                   ),
-                  IconButton(
-                    icon: Icon(Icons.close_rounded, color: textSecondary),
-                    onPressed: () => Navigator.of(context).pop(),
+                ),
+
+                if ((ayah.transliteration ?? '').trim().isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'Transliteration',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.accentGoldDark,
+                      letterSpacing: 1,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    (ayah.transliteration ?? '').trim(),
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13.5,
+                      fontStyle: FontStyle.italic,
+                      fontWeight: FontWeight.w500,
+                      color: isDark
+                          ? AppColors.warmGold
+                          : AppColors.accentGoldDark,
+                      height: 1.45,
+                    ),
                   ),
                 ],
-              ),
-              const SizedBox(height: 14),
+                const SizedBox(height: 14),
 
-              // Arabic text
-              Text(
-                ayah.arabicText,
-                textDirection: TextDirection.rtl,
-                textAlign: TextAlign.right,
-                style: GoogleFonts.amiri(
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold,
-                  color: textPrimary,
-                  height: 1.8,
-                ),
-              ),
-              const SizedBox(height: 14),
-
-              // Translation
-              Text(
-                'Translation',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: textSecondary,
-                  letterSpacing: 1,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                ayah.translation.isNotEmpty
-                    ? ayah.translation
-                    : 'No translation available.',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 14,
-                  color: textPrimary,
-                  height: 1.5,
-                ),
-              ),
-              const SizedBox(height: 20),
-
-              // Action button: Play Recitation from this Ayah
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.accentGold,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16)),
-                ),
-                icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                label: Text(
-                  'Recite Ayah ${ayah.verse}',
+                // Translation
+                Text(
+                  'Translation',
                   style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11,
                     fontWeight: FontWeight.bold,
-                    fontSize: 14,
+                    color: textSecondary,
+                    letterSpacing: 1,
                   ),
                 ),
-                onPressed: () {
-                  Navigator.of(context).pop();
-                  _audioService.playAyah(
-                    surahNumber: widget.surahNumber,
-                    ayahNumber: ayah.verse,
-                    maxVerses: widget.numberOfAyahs,
-                  );
-                },
-              ),
-            ],
+                const SizedBox(height: 4),
+                Text(
+                  ayah.translation.isNotEmpty
+                      ? ayah.translation
+                      : 'No translation available.',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    color: textPrimary,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                // Action button: Play Recitation from this Ayah
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.accentGold,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16)),
+                  ),
+                  icon: const Icon(Icons.play_arrow_rounded, size: 22),
+                  label: Text(
+                    'Recite Ayah ${ayah.verse}',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
+                  ),
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    _audioService.playAyah(
+                      surahNumber: widget.surahNumber,
+                      ayahNumber: ayah.verse,
+                      maxVerses: widget.numberOfAyahs,
+                    );
+                  },
+                ),
+              ],
+            ),
           ),
         );
       },

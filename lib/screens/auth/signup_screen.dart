@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -20,6 +21,7 @@ class SignUpScreen extends StatefulWidget {
 
 class _SignUpScreenState extends State<SignUpScreen> {
   final StorageService _storageService = StorageService();
+  final FirebaseSyncService _firebase = FirebaseSyncService();
 
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _emailController = TextEditingController();
@@ -92,50 +94,22 @@ class _SignUpScreenState extends State<SignUpScreen> {
         _passwordController.text.isNotEmpty;
   }
 
-  Future<void> _handleSignUp() async {
-    HapticFeedback.lightImpact();
-    setState(() => _hasAttemptedSubmit = true);
-
-    if (!_isFormValid) {
-      if (!_agreedToTerms) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Please agree to the Terms of Service and Privacy Policy',
-              style: GoogleFonts.manrope(),
-            ),
-            backgroundColor: NoorColors.destructive,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-        );
-      }
-      return;
-    }
-
-    setState(() => _isLoading = true);
-    await Future.delayed(const Duration(milliseconds: 650));
-
-    // Sign up via Firebase if connected
-    try {
-      await FirebaseSyncService().signUpWithEmail(
-        name: _nameController.text.trim(),
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-      );
-    } catch (e) {
-      debugPrint('[SignUpScreen] Firebase sign-up note: $e');
-    }
-
-    // Save session to local storage and sync
-    await _storageService.saveUserSession(
-      name: _nameController.text.trim(),
-      email: _emailController.text.trim(),
-    );
-
+  void _showMessage(String message, {bool isError = false}) {
     if (!mounted) return;
-    setState(() => _isLoading = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          message,
+          style: GoogleFonts.manrope(color: Colors.white),
+        ),
+        backgroundColor: isError ? NoorColors.destructive : NoorColors.forest,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+  }
 
+  void _navigateToMain() {
     Navigator.of(context).pushAndRemoveUntil(
       PageRouteBuilder(
         pageBuilder: (_, __, ___) => const MainNavigationShell(),
@@ -147,17 +121,81 @@ class _SignUpScreenState extends State<SignUpScreen> {
     );
   }
 
+  Future<void> _handleSignUp() async {
+    HapticFeedback.lightImpact();
+    setState(() => _hasAttemptedSubmit = true);
+
+    if (!_isFormValid) {
+      if (!_agreedToTerms) {
+        _showMessage(
+          'Please agree to the Terms of Service and Privacy Policy',
+          isError: true,
+        );
+      }
+      return;
+    }
+
+    setState(() => _isLoading = true);
+
+    try {
+      final prefs = await _storageService.getUserPreferences();
+      final cred = await _firebase.signUpWithEmail(
+        name: _nameController.text.trim(),
+        email: _emailController.text.trim(),
+        password: _passwordController.text,
+        initialPreferences: prefs,
+      );
+      final user = cred.user;
+      await _storageService.saveUserSession(
+        uid: user?.uid,
+        name: _nameController.text.trim(),
+        email: _emailController.text.trim(),
+        photoUrl: user?.photoURL,
+        emailVerified: user?.emailVerified ?? false,
+      );
+
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showMessage(
+          'Account created! A verification link has been sent to ${_emailController.text.trim()}.');
+      _navigateToMain();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showMessage(FirebaseSyncService.mapAuthErrorMessage(e), isError: true);
+    }
+  }
+
+  Future<void> _handleGoogleSignUp() async {
+    HapticFeedback.lightImpact();
+    setState(() => _isLoading = true);
+    try {
+      final prefs = await _storageService.getUserPreferences();
+      final cred = await _firebase.signInWithGoogle(initialPreferences: prefs);
+      final user = cred.user;
+      await _storageService.saveUserSession(
+        uid: user?.uid,
+        name: user?.displayName?.isNotEmpty == true
+            ? user!.displayName!
+            : (user?.email?.split('@').first ?? 'Reader'),
+        email: user?.email ?? '',
+        photoUrl: user?.photoURL,
+        emailVerified: user?.emailVerified ?? false,
+      );
+
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _navigateToMain();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showMessage(FirebaseSyncService.mapAuthErrorMessage(e), isError: true);
+    }
+  }
+
   void _continueAsGuest() {
     HapticFeedback.lightImpact();
-    Navigator.of(context).pushAndRemoveUntil(
-      PageRouteBuilder(
-        pageBuilder: (_, __, ___) => const MainNavigationShell(),
-        transitionsBuilder: (_, animation, __, child) =>
-            FadeTransition(opacity: animation, child: child),
-        transitionDuration: const Duration(milliseconds: 500),
-      ),
-      (route) => false,
-    );
+    _navigateToMain();
   }
 
   Widget _buildRequirementChip(String label, bool ok) {
@@ -589,24 +627,32 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
                       const SizedBox(height: 16),
 
-                      // Social Buttons: Google & Apple
+                      // Social Buttons: Google (and Apple on iOS/macOS only)
                       Row(
                         children: [
                           Expanded(
                             child: _buildSocialButton(
-                              label: 'Google',
+                              label: 'Continue with Google',
                               svgAsset: 'assets/svg/icon_google.svg',
-                              onTap: _handleSignUp,
+                              onTap: _isLoading ? () {} : _handleGoogleSignUp,
                             ),
                           ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: _buildSocialButton(
-                              label: 'Apple',
-                              svgAsset: 'assets/svg/icon_apple.svg',
-                              onTap: _handleSignUp,
+                          if (!kIsWeb &&
+                              (defaultTargetPlatform == TargetPlatform.iOS ||
+                                  defaultTargetPlatform ==
+                                      TargetPlatform.macOS)) ...[
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: _buildSocialButton(
+                                label: 'Apple',
+                                svgAsset: 'assets/svg/icon_apple.svg',
+                                onTap: () => _showMessage(
+                                  'Apple Sign-In is available on Apple devices.',
+                                  isError: true,
+                                ),
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
 

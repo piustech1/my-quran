@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'screens/splash_screen.dart';
+import 'services/admob_service.dart';
 import 'services/firebase_sync_service.dart';
+import 'services/storage_service.dart';
 import 'services/theme_service.dart';
 import 'theme/app_theme.dart';
 
@@ -24,6 +27,10 @@ void main() async {
   } catch (e) {
     debugPrint('Firebase init handled: $e');
   }
+
+  // Hydrate reactive storage notifiers & initialize AdMob (non-blocking)
+  unawaited(StorageService().refreshNotifiers());
+  unawaited(AdMobService().init());
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'storage_service.dart';
 
 class ThemeService {
   static final ThemeService _instance = ThemeService._internal();
@@ -26,9 +27,7 @@ class ThemeService {
 
   Future<void> toggleTheme() async {
     final newMode = isDarkMode ? ThemeMode.light : ThemeMode.dark;
-    themeModeNotifier.value = newMode;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keyThemeMode, isDarkMode ? 'dark' : 'light');
+    await setTheme(newMode);
   }
 
   Future<void> setTheme(ThemeMode mode) async {
@@ -36,5 +35,7 @@ class ThemeService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
         _keyThemeMode, mode == ThemeMode.dark ? 'dark' : 'light');
+    await StorageService().saveArabicFontSize(
+        await StorageService().getArabicFontSize());
   }
 }

@@ -4,6 +4,8 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
+import '../models/user_profile.dart';
+import 'firebase_sync_service.dart';
 
 class PrayerNotificationItem {
   final int id;
@@ -91,10 +93,26 @@ class PrayerNotificationService {
     return prefs.getBool('prayer_reminder_$prayerName') ?? true;
   }
 
-  /// Toggle reminder on/off for a prayer
+  /// Toggle reminder on/off for a prayer and sync prayer preferences to Firebase
   Future<void> setPrayerReminderEnabled(String prayerName, bool enabled) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('prayer_reminder_$prayerName', enabled);
+
+    final reminders = <String, bool>{};
+    for (final name in ['Fajr', 'Sunrise', 'Dhuhr', 'Asr', 'Maghrib', 'Isha']) {
+      reminders[name] = prefs.getBool('prayer_reminder_$name') ?? (name != 'Sunrise');
+    }
+
+    await FirebaseSyncService().syncPrayerPreferences(
+      PrayerPreferences(
+        reminders: reminders,
+        city: prefs.getString('cached_user_city') ?? 'Kampala',
+        country: prefs.getString('cached_user_country') ?? 'Uganda',
+        lat: prefs.getDouble('cached_user_lat') ?? 0.3476,
+        lon: prefs.getDouble('cached_user_lon') ?? 32.5825,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
   }
 
   /// Schedules daily Adhan alarm for an individual prayer

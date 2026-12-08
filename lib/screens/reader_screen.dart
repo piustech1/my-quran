@@ -21,8 +21,14 @@ enum ReaderMode {
 class ReaderScreen extends StatefulWidget {
   final SurahMeta surah;
   final int? initialAyah;
+  final String? initialReaderMode;
 
-  const ReaderScreen({super.key, required this.surah, this.initialAyah});
+  const ReaderScreen({
+    super.key,
+    required this.surah,
+    this.initialAyah,
+    this.initialReaderMode,
+  });
 
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
@@ -33,6 +39,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   final StorageService _storage = StorageService();
   final QuranAudioService _audioService = QuranAudioService();
   final ScrollController _scrollController = ScrollController();
+  final Map<int, GlobalKey> _ayahKeys = {};
 
   List<Ayah> _ayahs = [];
   bool _isLoading = true;
@@ -41,13 +48,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
   ReaderMode _readerMode = ReaderMode.pageTurn;
   double _arabicFontSize = 24.0;
   TranslationMode _translationMode = TranslationMode.arabicOnly;
+  bool _showTransliteration = true;
   bool _isBookmarked = false;
   late SurahMeta _activeSurah;
+  bool _hasUserScrolledList = false;
 
   @override
   void initState() {
     super.initState();
     _activeSurah = widget.surah;
+    if (widget.initialReaderMode == 'verseList') {
+      _readerMode = ReaderMode.verseList;
+    }
     _loadPreferences();
     _fetchAyahs();
 
@@ -62,35 +74,134 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   Timer? _scrollDebounceTimer;
 
+  GlobalKey _getAyahKey(int verseNumber) {
+    return _ayahKeys.putIfAbsent(verseNumber, () => GlobalKey());
+  }
+
+  int _detectVisibleVerseInList() {
+    if (_ayahs.isEmpty) return 1;
+    final headerCutoff = MediaQuery.of(context).padding.top + 156.0;
+    int? bestVerse;
+    double bestDistance = double.infinity;
+
+    for (final entry in _ayahKeys.entries) {
+      final ctx = entry.value.currentContext;
+      if (ctx == null || !ctx.mounted) continue;
+      final renderObject = ctx.findRenderObject();
+      if (renderObject is! RenderBox || !renderObject.attached) continue;
+      final topY = renderObject.localToGlobal(Offset.zero).dy;
+      final bottomY = topY + renderObject.size.height;
+      if (bottomY <= headerCutoff) continue;
+
+      final distance = (topY - headerCutoff).abs();
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestVerse = entry.key;
+      }
+    }
+
+    if (bestVerse != null) return bestVerse;
+
+    final offset = _scrollController.hasClients ? _scrollController.offset : 0.0;
+    final avgHeight = _estimatedAyahExtent();
+    final idx = ((offset - 40.0) / avgHeight).floor().clamp(0, _ayahs.length - 1);
+    return _ayahs[idx].verse;
+  }
+
+  double _estimatedAyahExtent() {
+    double base = 140.0 + (_arabicFontSize - 24.0) * 2.5;
+    if (_showTransliteration) base += 54.0;
+    if (_translationMode != TranslationMode.arabicOnly) base += 68.0;
+    return base;
+  }
+
+  void _scrollToAyah(int targetVerse, {bool animate = true}) {
+    if (!mounted || _readerMode != ReaderMode.verseList) return;
+    final keyCtx = _ayahKeys[targetVerse]?.currentContext;
+    if (keyCtx != null && keyCtx.mounted) {
+      Scrollable.ensureVisible(
+        keyCtx,
+        duration: animate ? const Duration(milliseconds: 420) : Duration.zero,
+        curve: Curves.easeOutCubic,
+        alignment: 0.08,
+      );
+      return;
+    }
+
+    if (!_scrollController.hasClients || _ayahs.isEmpty) return;
+    final index = _ayahs.indexWhere((a) => a.verse == targetVerse);
+    if (index < 0) return;
+
+    final estimatedOffset = (index * _estimatedAyahExtent())
+        .clamp(0.0, _scrollController.position.maxScrollExtent);
+    if (animate) {
+      _scrollController.animateTo(
+        estimatedOffset,
+        duration: const Duration(milliseconds: 450),
+        curve: Curves.easeOutCubic,
+      ).then((_) {
+        if (!mounted) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final resolved = _ayahKeys[targetVerse]?.currentContext;
+          if (resolved != null && resolved.mounted) {
+            Scrollable.ensureVisible(
+              resolved,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOut,
+              alignment: 0.08,
+            );
+          }
+        });
+      });
+    } else {
+      _scrollController.jumpTo(estimatedOffset);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final resolved = _ayahKeys[targetVerse]?.currentContext;
+        if (resolved != null && resolved.mounted) {
+          Scrollable.ensureVisible(
+            resolved,
+            duration: Duration.zero,
+            alignment: 0.08,
+          );
+        }
+      });
+    }
+  }
+
   void _handleUserScroll() {
-    if (_readerMode != ReaderMode.verseList || !_scrollController.hasClients || _ayahs.isEmpty) {
+    if (_readerMode != ReaderMode.verseList ||
+        !_scrollController.hasClients ||
+        _ayahs.isEmpty ||
+        !_hasUserScrolledList) {
       return;
     }
     _scrollDebounceTimer?.cancel();
     _scrollDebounceTimer = Timer(const Duration(milliseconds: 600), () {
       if (!mounted || !_scrollController.hasClients || _ayahs.isEmpty) return;
-      final offset = _scrollController.offset;
-      // Estimate which ayah is visible at the top of the viewport
-      final index = ((offset - 40.0) / 190.0).floor().clamp(0, _ayahs.length - 1);
-      final visibleAyah = _ayahs[index];
+      final visibleVerse = _detectVisibleVerseInList();
       _storage.saveLastRead(
         surahNumber: _activeSurah.number,
         surahName: _activeSurah.englishName,
-        ayahNumber: visibleAyah.verse,
+        ayahNumber: visibleVerse,
+        readerMode: 'verseList',
+        recordHistory: true,
       );
     });
   }
 
-  void _handleAudioSurahChange() {
+  void _handleAudioSurahChange() async {
     final playingSurahNum = _audioService.currentPlayingSurah.value;
     if (playingSurahNum != null && playingSurahNum != _activeSurah.number) {
       final newSurah = kAllSurahs.firstWhere(
         (s) => s.number == playingSurahNum,
         orElse: () => kAllSurahs[playingSurahNum - 1],
       );
+      final bookmarked = await _storage.isBookmarked(newSurah.number);
       if (mounted) {
         setState(() {
           _activeSurah = newSurah;
+          _isBookmarked = bookmarked;
+          _ayahKeys.clear();
         });
         _fetchAyahs(newSurah.number);
       }
@@ -104,14 +215,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
         surahNumber: _activeSurah.number,
         surahName: _activeSurah.englishName,
         ayahNumber: playingAyah,
+        readerMode: _readerMode == ReaderMode.pageTurn ? 'pageTurn' : 'verseList',
+        recordHistory: true,
       );
       if (_readerMode == ReaderMode.verseList && _scrollController.hasClients) {
-        final targetOffset = ((playingAyah - 1) * 190.0) + 100.0;
-        _scrollController.animateTo(
-          targetOffset.clamp(0.0, _scrollController.position.maxScrollExtent),
-          duration: const Duration(milliseconds: 500),
-          curve: Curves.easeOutCubic,
-        );
+        _scrollToAyah(playingAyah, animate: true);
       }
     }
   }
@@ -128,24 +236,30 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   Future<void> _loadPreferences() async {
     final size = await _storage.getArabicFontSize();
-    final translation = await _storage.getShowTranslation();
+    final modeStr = await _storage.getTranslationMode();
+    final transliteration = await _storage.getShowTransliteration();
     final bookmarked = await _storage.isBookmarked(_activeSurah.number);
+    TranslationMode mode;
+    switch (modeStr) {
+      case 'englishOnly':
+        mode = TranslationMode.englishOnly;
+        break;
+      case 'arabicAndEnglish':
+        mode = TranslationMode.arabicAndEnglish;
+        break;
+      default:
+        mode = TranslationMode.arabicOnly;
+        break;
+    }
+
     if (mounted) {
       setState(() {
         _arabicFontSize = size;
-        _translationMode = translation
-            ? TranslationMode.arabicAndEnglish
-            : TranslationMode.arabicOnly;
+        _translationMode = mode;
+        _showTransliteration = transliteration;
         _isBookmarked = bookmarked;
       });
     }
-
-    // Save as last read with initial ayah position
-    await _storage.saveLastRead(
-      surahNumber: _activeSurah.number,
-      surahName: _activeSurah.englishName,
-      ayahNumber: widget.initialAyah ?? 1,
-    );
   }
 
   Future<void> _fetchAyahs([int? targetSurahNumber]) async {
@@ -163,17 +277,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
           _isLoading = false;
         });
 
-        if (widget.initialAyah != null && widget.initialAyah! > 1) {
+        final targetAyah =
+            surahNum == widget.surah.number ? widget.initialAyah : null;
+        if (targetAyah != null && targetAyah > 1) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (_readerMode == ReaderMode.verseList &&
-                _scrollController.hasClients) {
-              final targetOffset = ((widget.initialAyah! - 1) * 190.0);
-              _scrollController.animateTo(
-                targetOffset.clamp(
-                    0.0, _scrollController.position.maxScrollExtent),
-                duration: const Duration(milliseconds: 600),
-                curve: Curves.easeOutCubic,
-              );
+            if (_readerMode == ReaderMode.verseList) {
+              _scrollToAyah(targetAyah, animate: false);
             }
           });
         }
@@ -413,12 +522,36 @@ class _ReaderScreenState extends State<ReaderScreen> {
                               : TranslationMode.arabicOnly;
                           setModalState(() => _translationMode = newMode);
                           setState(() => _translationMode = newMode);
-                          _storage.saveShowTranslation(val);
+                          _storage.saveTranslationMode(newMode.name);
                         },
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
+
+                  // Show Transliteration Switch
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Show Latin Transliteration',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 14,
+                          color: textPrimary,
+                        ),
+                      ),
+                      Switch(
+                        value: _showTransliteration,
+                        activeColor: AppColors.accentGold,
+                        onChanged: (val) {
+                          setModalState(() => _showTransliteration = val);
+                          setState(() => _showTransliteration = val);
+                          _storage.saveShowTransliteration(val);
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
 
                   // Auto Play Next Ayah Switch
                   Row(
@@ -667,19 +800,53 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
           const SizedBox(height: 8),
 
-          // 3. Three Clean Translation Modes Row: [ Arabic Only ] [ English Only ] [ Arabic + English ]
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _buildTranslationSegment(
-                  'Arabic Only', TranslationMode.arabicOnly),
-              const SizedBox(width: 8),
-              _buildTranslationSegment(
-                  'English Only', TranslationMode.englishOnly),
-              const SizedBox(width: 8),
-              _buildTranslationSegment(
-                  'Ar + En', TranslationMode.arabicAndEnglish),
-            ],
+          // 3. Clean Reading Modes Row: [ Arabic Only ] [ English Only ] [ Ar + En ] [ Translit ]
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                _buildTranslationSegment(
+                    'Arabic Only', TranslationMode.arabicOnly),
+                const SizedBox(width: 6),
+                _buildTranslationSegment(
+                    'English Only', TranslationMode.englishOnly),
+                const SizedBox(width: 6),
+                _buildTranslationSegment(
+                    'Ar + En', TranslationMode.arabicAndEnglish),
+                const SizedBox(width: 6),
+                InkWell(
+                  onTap: () {
+                    final next = !_showTransliteration;
+                    setState(() => _showTransliteration = next);
+                    _storage.saveShowTransliteration(next);
+                  },
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: _showTransliteration
+                          ? AppColors.warmGold
+                          : Colors.white.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Text(
+                      'Translit',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11,
+                        fontWeight: _showTransliteration
+                            ? FontWeight.bold
+                            : FontWeight.w500,
+                        color: _showTransliteration
+                            ? const Color(0xFF143825)
+                            : Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -711,7 +878,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   void _setTranslationMode(TranslationMode mode) {
     setState(() => _translationMode = mode);
-    _storage.saveShowTranslation(mode != TranslationMode.arabicOnly);
+    _storage.saveTranslationMode(mode.name);
   }
 
   void _showReaderOptionsMenu() {
@@ -809,8 +976,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 ),
                 onTap: () async {
                   final newStatus =
-                      await _storage.toggleBookmark(widget.surah.number);
-                  setState(() => _isBookmarked = newStatus);
+                      await _storage.toggleBookmark(_activeSurah.number);
+                  if (mounted) {
+                    setState(() => _isBookmarked = newStatus);
+                  }
                   if (context.mounted) Navigator.of(context).pop();
                 },
               ),
@@ -915,6 +1084,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
         numberOfAyahs: _activeSurah.numberOfAyahs,
         arabicFontSize: _arabicFontSize,
         translationMode: _translationMode,
+        showTransliteration: _showTransliteration,
         initialAyah: widget.initialAyah,
       );
     }
@@ -923,40 +1093,53 @@ class _ReaderScreenState extends State<ReaderScreen> {
     return ValueListenableBuilder<int?>(
       valueListenable: _audioService.currentPlayingAyah,
       builder: (context, playingAyah, _) {
-        return ListView.builder(
-          controller: _scrollController,
-          physics: const BouncingScrollPhysics(),
-          padding: const EdgeInsets.only(top: 8, bottom: 120),
-          itemCount: _ayahs.length + 1,
-          itemBuilder: (context, index) {
-            if (index == 0) {
-              return BismillahBanner(surahNumber: _activeSurah.number);
-            }
+        return Listener(
+          onPointerDown: (_) => _hasUserScrolledList = true,
+          child: ListView.builder(
+            controller: _scrollController,
+            physics: const BouncingScrollPhysics(),
+            padding: const EdgeInsets.only(top: 8, bottom: 120),
+            itemCount: _ayahs.length + 1,
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return BismillahBanner(surahNumber: _activeSurah.number);
+              }
 
-            final ayah = _ayahs[index - 1];
-            final isCurrentPlaying = playingAyah == ayah.verse;
+              final ayah = _ayahs[index - 1];
+              final isCurrentPlaying = playingAyah == ayah.verse;
 
-            return AyahCard(
-              ayah: ayah,
-              arabicFontSize: _arabicFontSize,
-              showTranslation: _translationMode != TranslationMode.arabicOnly,
-              isPlaying: isCurrentPlaying,
-              onPlay: () {
-                if (isCurrentPlaying && _audioService.isPlayingNotifier.value) {
-                  _audioService.pause();
-                } else if (isCurrentPlaying &&
-                    !_audioService.isPlayingNotifier.value) {
-                  _audioService.resume();
-                } else {
-                  _audioService.playAyah(
+              return AyahCard(
+                key: _getAyahKey(ayah.verse),
+                ayah: ayah,
+                arabicFontSize: _arabicFontSize,
+                showTranslation: _translationMode != TranslationMode.arabicOnly,
+                showTransliteration: _showTransliteration,
+                isPlaying: isCurrentPlaying,
+                onPlay: () {
+                  _storage.saveLastRead(
                     surahNumber: _activeSurah.number,
+                    surahName: _activeSurah.englishName,
                     ayahNumber: ayah.verse,
-                    maxVerses: _activeSurah.numberOfAyahs,
+                    readerMode: 'verseList',
+                    recordHistory: true,
                   );
-                }
-              },
-            );
-          },
+                  if (isCurrentPlaying &&
+                      _audioService.isPlayingNotifier.value) {
+                    _audioService.pause();
+                  } else if (isCurrentPlaying &&
+                      !_audioService.isPlayingNotifier.value) {
+                    _audioService.resume();
+                  } else {
+                    _audioService.playAyah(
+                      surahNumber: _activeSurah.number,
+                      ayahNumber: ayah.verse,
+                      maxVerses: _activeSurah.numberOfAyahs,
+                    );
+                  }
+                },
+              );
+            },
+          ),
         );
       },
     );
