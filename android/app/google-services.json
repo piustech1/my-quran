@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "686154546965",
+    "firebase_url": "https://my-quran-piustech-default-rtdb.firebaseio.com",
+    "project_id": "my-quran-piustech",
+    "storage_bucket": "my-quran-piustech.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:686154546965:android:35976fd66bda06c488731c",
+        "android_client_info": {
+          "package_name": "com.piustech.my_quran"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "686154546965-hltqbeid4q2nvu5c1albsgo9kr4u8oln.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.piustech.my_quran",
+            "certificate_hash": "a15b84a5a5a65cfee5516012366dfbd775541e82"
+          }
+        },
+        {
+          "client_id": "686154546965-hc5qstsjiqf5f3d0e39oohga248sk13v.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCYzQLI10So4DMlaYFS4GwCB2EyAttKCQA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "686154546965-hc5qstsjiqf5f3d0e39oohga248sk13v.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
